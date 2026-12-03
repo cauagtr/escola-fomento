@@ -174,12 +174,7 @@ function telaLogin({ titulo, subtitulo, aoEntrar, link }) {
     try { await entrarComSenha($('l-email').value, $('l-senha').value); document.body.classList.remove('no-login'); aoEntrar() }
     catch (er) { msg(/invalid/i.test(er.message) ? 'E-mail ou senha incorretos.' : er.message); $('l-btn').disabled = false; $('l-btn').textContent = 'Entrar' }
   }
-  $('l-esqueci').onclick = async () => {
-    const email = $('l-email').value.trim()
-    if (!email) return msg('Escreva o seu e-mail acima e clique de novo em "Esqueci minha senha".')
-    try { await pedirLinkSenha(email); msg('Se esse e-mail tiver acesso, chega em alguns minutos um link para criar uma nova senha (veja o spam também).', 'info') }
-    catch (er) { msg('Não consegui enviar o link: ' + er.message) }
-  }
+  $('l-esqueci').onclick = () => msg('Sem problema: peça ao seu gestor uma senha provisória nova. Ele gera na hora pelo painel e, quando você entrar, cria a sua.', 'info')
   if (link && link.erro) msg('O link do e-mail não funcionou (' + link.erro + '). Peça um novo em "Esqueci minha senha".')
   else if (link && ['recovery', 'invite'].includes(link.tipo)) {
     $('f-login').hidden = true; $('f-nova').hidden = false
@@ -192,6 +187,35 @@ function telaLogin({ titulo, subtitulo, aoEntrar, link }) {
       catch (er) { m.textContent = 'Não consegui salvar: ' + er.message; m.className = 'msg erro' }
     }
   } else if (link && link.access_token) { entrarComLink(link).then(() => { document.body.classList.remove('no-login'); aoEntrar() }).catch(er => msg(er.message)) }
+}
+// senha provisória fácil de ditar: palavra-palavra-0000
+function gerarSenha() {
+  const p = ['cafe', 'agua', 'selo', 'giro', 'micro', 'trilha', 'mapa', 'pinhao', 'capivara', 'curitiba', 'parana', 'lapis', 'caderno', 'janela', 'biscoito', 'cadeira']
+  const r = new Uint32Array(3); crypto.getRandomValues(r)
+  return `${p[r[0] % p.length]}-${p[r[1] % p.length]}-${String(r[2] % 10000).padStart(4, '0')}`
+}
+// primeiro acesso com senha provisória: a pessoa cria a dela antes de seguir
+function telaSenhaNova(aoConcluir) {
+  document.body.classList.add('no-login')
+  $('raiz').innerHTML = `<div class="login"><div class="login-caixa">
+      <div class="marca grande"><span class="marca-xicara">☕</span><span>Trilha<b>Fomento</b></span></div>
+      <h1>Crie a sua senha</h1><p class="login-sub">Você entrou com uma senha provisória. Agora escolha uma só sua — ninguém mais vai saber.</p>
+      <form id="f-nova">
+        <label>Nova senha (mínimo 8 caracteres)<input type="password" id="n-1" minlength="8" autocomplete="new-password" required></label>
+        <label>Repita a senha<input type="password" id="n-2" minlength="8" autocomplete="new-password" required></label>
+        <div id="n-msg" class="msg"></div>
+        <button class="btn pri grande" id="n-ok" type="submit">Salvar e continuar</button>
+        <button class="link" type="button" onclick="sair()">Sair</button>
+      </form></div></div>`
+  $('f-nova').onsubmit = async e => {
+    e.preventDefault()
+    const a = $('n-1').value, b = $('n-2').value, m = $('n-msg')
+    if (a.length < 8) { m.textContent = 'Use pelo menos 8 caracteres.'; m.className = 'msg erro'; return }
+    if (a !== b) { m.textContent = 'As duas senhas não são iguais.'; m.className = 'msg erro'; return }
+    $('n-ok').disabled = true
+    try { await trocarSenha(a); await rpc('tr_senha_trocada'); document.body.classList.remove('no-login'); toast('✓ Senha criada'); aoConcluir() }
+    catch (er) { m.textContent = 'Não consegui salvar: ' + (/different|same/i.test(er.message) ? 'escolha uma senha diferente da provisória.' : er.message); m.className = 'msg erro'; $('n-ok').disabled = false }
+  }
 }
 function modalTrocarSenha() {
   abrirModal(`<h2>🔑 Trocar minha senha</h2><p class="sub">${esc(SESSAO && SESSAO.email)}</p>

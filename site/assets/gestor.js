@@ -36,6 +36,8 @@ async function carregar(recarregar) {
     ;[G.perfis, G.trilhas, G.etapas, G.questoes, G.casos, G.selos, G.niveis, G.materiais, G.prog, G.respostas, G.casosResp, G.feedbacks, G.ganhos] = r
   } catch (e) { $('raiz').innerHTML = `<div class="pagina"><div class="msg erro">${esc(e.message)}</div></div>`; return }
   G.eu = SESSAO.email
+  const meu = G.perfis.find(p => p.email === G.eu)
+  if (meu && meu.trocar_senha) return telaSenhaNova(carregar)
   window.onhashchange = rota
   rota()
 }
@@ -518,20 +520,34 @@ async function salvarNivel(id) {
 async function excluirNivel(id) { if (!confirm('Excluir este nível?')) return; try { await api(`tr_niveis?id=eq.${id}`, { method: 'DELETE', prefer: 'return=minimal' }); recarregar() } catch (e) { toast(e.message, true) } }
 
 // ════════════ ACESSOS ════════════
-function telaAcessos() {
+// O gestor cria o login com senha provisória, redefine senha e exclui — tudo pelo painel.
+async function telaAcessos() {
   const semGestor = !G.perfis.some(p => p.perfil === 'gestor' && p.ativo)
-  moldura('acessos', `<div class="cab"><div><h1>Acessos</h1><p class="sub"><b>Estagiário</b> faz as trilhas. <b>Gestor</b> vê tudo, comenta e edita o conteúdo. Quem tem login mas não está aqui não entra.</p></div>
+  let logins = null
+  try { logins = Object.fromEntries((await rpc('tr_logins')).map(l => [l.email, l])) } catch (e) { logins = null }
+  const situacaoLogin = p => {
+    if (!logins) return '<span class="chip" title="Rode o acessos.sql no Supabase">?</span>'
+    const l = logins[p.email]
+    if (!l || !l.tem_login) return '<span class="chip ruim">sem login</span>'
+    if (p.trocar_senha) return `<span class="chip" title="Ainda não criou a própria senha">senha provisória${l.ultimo_acesso ? '' : ' · nunca entrou'}</span>`
+    return l.ultimo_acesso ? `<span class="chip ok" title="Último acesso">entrou ${tempoAtras(l.ultimo_acesso)}</span>` : '<span class="chip">nunca entrou</span>'
+  }
+  moldura('acessos', `<div class="cab"><div><h1>Acessos</h1><p class="sub"><b>Estagiário</b> faz as trilhas. <b>Gestor</b> vê tudo, comenta e edita o conteúdo. Você cria o login e a senha provisória aqui mesmo; no primeiro acesso a pessoa troca pela dela.</p></div>
       <div class="dir"><button class="btn pri" onclick="modalPessoa()">+ Pessoa</button></div></div>
     ${semGestor ? `<div class="aviso" style="margin-bottom:16px">⚠️ Ainda não há gestor cadastrado: enquanto isso, <b>qualquer login entra como gestor</b>. <button class="btn p pri" style="margin-left:8px" onclick="meCadastrar()">Me cadastrar como gestor</button></div>` : ''}
-    <div class="tabela-wrap"><table class="t"><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Turma</th><th>Situação</th><th></th></tr></thead><tbody>
+    ${logins ? '' : `<div class="aviso" style="margin-bottom:16px">⚠️ Falta preparar o banco para criar logins pelo painel: rode o <b>acessos.sql</b> uma vez no Supabase (SQL Editor).</div>`}
+    <div class="tabela-wrap"><table class="t"><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Turma</th><th>Login</th><th>Situação</th><th></th></tr></thead><tbody>
     ${[...G.perfis].sort((a, b) => a.perfil.localeCompare(b.perfil) || (a.nome || '').localeCompare(b.nome || '')).map(p => `<tr style="${p.ativo ? '' : 'opacity:.5'}">
       <td><b>${esc(p.nome)}</b>${p.email === G.eu ? ' <span class="chip ok">você</span>' : ''}</td><td class="mono">${esc(p.email)}</td>
       <td>${p.perfil === 'gestor' ? '<span class="chip azul">Gestor</span>' : '<span class="chip">Estagiário</span>'}</td><td>${esc(p.turma || '')}</td>
+      <td>${situacaoLogin(p)}</td>
       <td>${p.ativo ? '<span class="chip ok">ativo</span>' : '<span class="chip">desativado</span>'}</td>
       <td style="white-space:nowrap;text-align:right"><button class="btn p" onclick="modalPessoa('${esc(p.email)}')">Editar</button>
-        <button class="btn p" onclick="linkSenha('${esc(p.email)}')" title="Manda por e-mail um link para criar nova senha">Link de senha</button></td></tr>`).join('') || '<tr><td colspan="6" class="vazio">Ninguém cadastrado.</td></tr>'}
+        ${p.email === G.eu ? `<button class="btn p" onclick="modalTrocarSenha()">🔑 Minha senha</button>`
+          : `<button class="btn p" onclick="modalSenha('${esc(p.email)}')" title="Gera uma senha provisória nova">🔑 Nova senha</button>
+             <button class="btn p" onclick="excluirPessoa('${esc(p.email)}')" title="Excluir pessoa">🗑</button>`}</td></tr>`).join('') || '<tr><td colspan="7" class="vazio">Ninguém cadastrado.</td></tr>'}
     </tbody></table></div>
-    <p class="sub" style="margin-top:14px">Ao cadastrar com senha inicial, o login é criado na hora. Se o Supabase pedir confirmação de e-mail, a pessoa recebe um link antes de entrar. Se não chegar, crie o login em Supabase → Authentication → Users → Add user (Auto Confirm).</p>`)
+    <p class="sub" style="margin-top:14px">Esqueceu a senha? Clique em <b>🔑 Nova senha</b>, passe a senha provisória para a pessoa e ela cria a dela ao entrar. Para tirar o acesso sem apagar o histórico, use <b>Editar → desmarcar Ativo</b>.</p>`)
 }
 const unicoGestor = email => { const g = G.perfis.filter(p => p.perfil === 'gestor' && p.ativo); return g.length === 1 && g[0].email === email }
 async function meCadastrar() {
@@ -545,28 +561,60 @@ function modalPessoa(email) {
     <div class="duas"><label>Perfil<select id="p-perfil"><option value="estagiario" ${p.perfil === 'estagiario' ? 'selected' : ''}>Estagiário</option><option value="gestor" ${p.perfil === 'gestor' ? 'selected' : ''}>Gestor</option></select></label>
       <label>Turma (opcional)<input id="p-turma" value="${esc(p.turma || '')}" placeholder="Ex.: Turma jan/2027"></label></div>
     ${email ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="p-ativo" style="width:auto" ${p.ativo ? 'checked' : ''}> Ativo (pode entrar)</label>`
-      : `<label>Senha inicial (opcional, mínimo 8)<input id="p-senha" autocomplete="off" placeholder="Se preencher, o login já é criado"></label>`}
-    <div class="acoes"><button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn pri" id="p-ok" onclick="salvarPessoa(${email ? `'${esc(email)}'` : ''})">Salvar</button></div>`)
+      : `<label>Senha provisória<div style="display:flex;gap:8px"><input id="p-senha" class="mono" autocomplete="off" value="${gerarSenha()}"><button type="button" class="btn" onclick="$('p-senha').value=gerarSenha()" title="Gerar outra">↻</button></div></label>
+         <p class="sub" style="margin:-4px 0 0">O login é criado na hora. No primeiro acesso a pessoa troca pela senha dela.</p>`}
+    <div class="acoes"><button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn pri" id="p-ok" onclick="salvarPessoa(${email ? `'${esc(email)}'` : ''})">${email ? 'Salvar' : 'Criar acesso'}</button></div>`)
 }
 async function salvarPessoa(emailEd) {
-  const email = (emailEd || $('p-email').value).trim().toLowerCase(), perfil = $('p-perfil').value
-  const ativo = emailEd ? $('p-ativo').checked : true, senha = emailEd ? '' : $('p-senha').value
+  const email = (emailEd || $('p-email').value).trim().toLowerCase(), perfil = $('p-perfil').value, nome = $('p-nome').value.trim()
+  const ativo = emailEd ? $('p-ativo').checked : true, senha = emailEd ? '' : $('p-senha').value.trim()
   if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return toast('E-mail inválido.', true)
-  if (!$('p-nome').value.trim()) return toast('Coloque o nome.', true)
-  if (senha && senha.length < 8) return toast('A senha precisa de 8 caracteres.', true)
+  if (!nome) return toast('Coloque o nome.', true)
+  if (!emailEd && senha.length < 8) return toast('A senha provisória precisa de 8 caracteres.', true)
   if (emailEd && unicoGestor(email) && (perfil !== 'gestor' || !ativo)) return toast('Este é o único gestor: cadastre outro antes.', true)
   if (!emailEd && G.perfis.some(p => p.email === email)) return toast('Esse e-mail já está cadastrado: use Editar.', true)
   $('p-ok').disabled = true
   try {
-    await api('tr_perfis?on_conflict=email', { method: 'POST', prefer: 'resolution=merge-duplicates,return=minimal', body: { email, nome: $('p-nome').value.trim(), perfil, turma: $('p-turma').value.trim(), ativo } })
-    let msg = '✓ Salvo'
-    if (senha) {
-      try {
-        const j = await authReq('POST', `signup?redirect_to=${encodeURIComponent(URL_AQUI().replace(/gestor\.html$/, 'index.html'))}`, { email, password: senha })
-        msg = j && j.access_token ? '✓ Acesso e login criados: já pode entrar com a senha inicial.' : j && (j.identities || []).length === 0 ? 'Esse e-mail já tinha login: o acesso foi liberado (use "Link de senha" se ele não souber).' : '✓ Criado. A pessoa recebe um e-mail para confirmar antes de entrar.'
-      } catch (e) { msg = /not allowed|disabled/i.test(e.message) ? 'Acesso liberado, mas o Supabase não deixa criar login por aqui: crie em Authentication → Users → Add user.' : 'Acesso liberado, mas o login não foi criado: ' + e.message }
-    }
-    fecharModal(); toast(msg); recarregar()
-  } catch (e) { toast(e.message, true); $('p-ok').disabled = false }
+    await api('tr_perfis?on_conflict=email', { method: 'POST', prefer: 'resolution=merge-duplicates,return=minimal', body: { email, nome, perfil, turma: $('p-turma').value.trim(), ativo } })
+    if (emailEd) { fecharModal(); toast('✓ Salvo'); return recarregar() }
+    let r
+    try { r = await rpc('tr_definir_login', { p_email: email, p_senha: senha }) }
+    catch (e) { fecharModal(); toast('Acesso liberado, mas o login não foi criado: ' + (/tr_definir_login|PGRST202/.test(e.message) ? 'falta rodar o acessos.sql no Supabase.' : e.message), true); return recarregar() }
+    await recarregar()
+    if (r === 'outro_sistema') return abrirModal(`<h2>✓ Acesso liberado</h2><p><b>${esc(email)}</b> já tinha login em outro sistema da Fomento. É só entrar na trilha com a mesma senha de sempre.</p><div class="acoes"><button class="btn pri" onclick="fecharModal()">Ok</button></div>`)
+    modalCredenciais(email, nome, senha, 'Acesso criado')
+  } catch (e) { toast(e.message, true); if ($('p-ok')) $('p-ok').disabled = false }
 }
-async function linkSenha(email) { try { await authReq('POST', `recover?redirect_to=${encodeURIComponent(URL_AQUI().replace(/gestor\.html$/, 'index.html'))}`, { email }); toast('✓ Link enviado para ' + email) } catch (e) { toast(e.message, true) } }
+function modalSenha(email) {
+  const p = G.perfis.find(x => x.email === email) || { nome: email }
+  abrirModal(`<h2>🔑 Nova senha provisória</h2><p class="sub">${esc(p.nome)} · ${esc(email)}</p>
+    <label>Senha provisória<div style="display:flex;gap:8px"><input id="s-senha" class="mono" autocomplete="off" value="${gerarSenha()}"><button type="button" class="btn" onclick="$('s-senha').value=gerarSenha()" title="Gerar outra">↻</button></div></label>
+    <p class="sub">A senha antiga para de funcionar na hora. Quando entrar, a pessoa cria a dela.</p>
+    <div class="acoes"><button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn pri" id="s-ok">Definir senha</button></div>`)
+  $('s-ok').onclick = async () => {
+    const senha = $('s-senha').value.trim()
+    if (senha.length < 8) return toast('Use pelo menos 8 caracteres.', true)
+    $('s-ok').disabled = true
+    try {
+      const r = await rpc('tr_definir_login', { p_email: email, p_senha: senha })
+      await recarregar()
+      if (r === 'outro_sistema') return abrirModal(`<h2>Essa conta é de outro sistema</h2><p>O login de <b>${esc(email)}</b> foi criado em outro sistema da Fomento, então a senha não é trocada por aqui (para não mexer no acesso dele lá). Ele usa a mesma senha de sempre.</p><div class="acoes"><button class="btn pri" onclick="fecharModal()">Ok</button></div>`)
+      modalCredenciais(email, p.nome, senha, r === 'criado' ? 'Login criado' : 'Senha redefinida')
+    } catch (e) { toast(/tr_definir_login|PGRST202/.test(e.message) ? 'Falta rodar o acessos.sql no Supabase.' : e.message, true); $('s-ok').disabled = false }
+  }
+}
+function modalCredenciais(email, nome, senha, titulo) {
+  const site = URL_AQUI().replace(/gestor\.html.*$/, '').replace(/#.*$/, '')
+  const texto = `Oi, ${(nome || '').split(' ')[0] || 'tudo bem'}! Seu acesso à Trilha Fomento:\n${site}\nE-mail: ${email}\nSenha provisória: ${senha}\nNo primeiro acesso você cria a sua própria senha.`
+  abrirModal(`<h2>✓ ${esc(titulo)}</h2><p class="sub">Passe estes dados para a pessoa. A senha provisória não aparece de novo depois que você fechar.</p>
+    <div class="cartao" style="background:var(--papel);margin:12px 0"><div class="mono" style="white-space:pre-wrap;line-height:1.7">${esc(texto)}</div></div>
+    <div class="acoes"><button class="btn" onclick="fecharModal()">Fechar</button><button class="btn pri" id="c-copiar">📋 Copiar mensagem</button></div>`)
+  $('c-copiar').onclick = async () => { try { await navigator.clipboard.writeText(texto); toast('✓ Copiado: é só colar no Teams ou WhatsApp') } catch (e) { toast('Não consegui copiar: selecione o texto e copie.', true) } }
+}
+async function excluirPessoa(email) {
+  const p = G.perfis.find(x => x.email === email) || { nome: email }
+  if (unicoGestor(email)) return toast('Este é o único gestor: cadastre outro antes.', true)
+  if (!confirm(`Excluir ${p.nome} (${email})?\n\nO acesso à trilha é removido e, se o login foi criado por este painel, ele é apagado também. O histórico (respostas, casos) continua no painel.\n\nSó quer bloquear por um tempo? Use Editar → desmarcar Ativo.`)) return
+  try { const r = await rpc('tr_excluir_pessoa', { p_email: email }); toast(r === 'login_apagado' ? '✓ Pessoa e login excluídos' : '✓ Acesso removido'); recarregar() }
+  catch (e) { toast(/tr_excluir_pessoa|PGRST202/.test(e.message) ? 'Falta rodar o acessos.sql no Supabase.' : e.message, true) }
+}
